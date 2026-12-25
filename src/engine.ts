@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from "node:util";
+
 import Ajv, { type AnySchemaObject, type ValidateFunction } from "ajv";
 import AjvDraft04 from "ajv-draft-04";
 import addFormatsImport from "ajv-formats";
@@ -41,6 +43,21 @@ export interface EngineOptions {
 export function createEngine(options: EngineOptions): Engine {
   const instances = new Map<Dialect, AjvCore>();
   const compiled = new Map<string, Promise<ValidateFunction>>();
+  const byId = new Map<string, AnySchemaObject>();
+
+  /**
+   * One object per document. The same schema is often served from several addresses, and Ajv
+   * accepts a repeated $id only for the identical object. A different document with that $id is
+   * returned as is, for Ajv to reject.
+   */
+  function dedupe(schema: AnySchemaObject): AnySchemaObject {
+    const id: unknown = schema.$id ?? schema.id;
+    if (typeof id !== "string") return schema;
+    const known = byId.get(id);
+    if (known && isDeepStrictEqual(known, schema)) return known;
+    if (!known) byId.set(id, schema);
+    return schema;
+  }
 
   /**
    * Load a remote $ref. A metaschema from another dialect names itself as its $schema, which Ajv
@@ -48,9 +65,9 @@ export function createEngine(options: EngineOptions): Engine {
    */
   async function loadRef(uri: string): Promise<AnySchemaObject> {
     const schema = await options.loadSchema(uri);
-    if (!isMetaSchema(uri)) return schema;
+    if (!isMetaSchema(uri)) return dedupe(schema);
     const { $schema: _self, ...plain } = schema;
-    return plain;
+    return dedupe(plain);
   }
 
   function instanceFor(dialect: Dialect): AjvCore {
@@ -107,7 +124,7 @@ export function createEngine(options: EngineOptions): Engine {
     const id: unknown = schema.$id ?? schema.id;
     const existing = ajv.getSchema(isMetaSchema(uri) && typeof id === "string" ? id : uri);
     if (existing) return existing;
-    return ajv.compileAsync(schema);
+    return ajv.compileAsync(dedupe(schema));
   }
 
   return {

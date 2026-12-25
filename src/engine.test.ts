@@ -3,6 +3,15 @@ import { describe, expect, it, vi } from "vitest";
 
 import { createEngine, dialectOf } from "./engine.ts";
 
+// A fresh object per address, as when each one is downloaded separately.
+const sharedDoc = (): AnySchemaObject => ({
+  $id: "https://example.com/canonical",
+  type: "object",
+  properties: { port: { $ref: "https://example.com/port.json" } },
+});
+const loadPort = (uri: string): Promise<AnySchemaObject> =>
+  Promise.resolve(uri.endsWith("port.json") ? { type: "integer" } : sharedDoc());
+
 describe("dialectOf", () => {
   it("detects each dialect from the meta-schema URI", () => {
     expect(dialectOf("https://json-schema.org/draft/2020-12/schema")).toBe("2020-12");
@@ -71,6 +80,42 @@ describe("createEngine", () => {
     });
     expect(validate({ n: 5 })).toBe(true);
     expect(validate({ n: "5" })).toBe(false);
+  });
+
+  it.each([
+    ["in parallel", true],
+    ["one after the other", false],
+  ])("accepts one document served from two addresses, compiled %s", async (_label, parallel) => {
+    const engine = createEngine({ loadSchema: loadPort, validateFormats: true });
+    const first = engine.compile("https://example.com/a", sharedDoc());
+    if (!parallel) await first;
+    const second = engine.compile("https://example.com/b", sharedDoc());
+    for (const validate of await Promise.all([first, second])) {
+      expect(validate({ port: 80 })).toBe(true);
+      expect(validate({ port: "80" })).toBe(false);
+    }
+  });
+
+  it("accepts a document reached by $ref from one address and directly from another", async () => {
+    const wrapper = { properties: { nested: { $ref: "https://example.com/a" } } };
+    for (const refFirst of [true, false]) {
+      const engine = createEngine({ loadSchema: loadPort, validateFormats: true });
+      const viaRef = () => engine.compile("https://example.com/wrapper", wrapper);
+      const direct = () => engine.compile("https://example.com/b", sharedDoc());
+      const order = refFirst ? [viaRef, direct] : [direct, viaRef];
+      for (const compile of order) await compile();
+      expect((await viaRef())({ nested: { port: "80" } })).toBe(false);
+      expect((await direct())({ port: "80" })).toBe(false);
+    }
+  });
+
+  it("rejects a different document that claims an $id already in use", async () => {
+    const engine = createEngine({ loadSchema: loadPort, validateFormats: true });
+    await engine.compile("https://example.com/a", sharedDoc());
+    const impostor = { ...sharedDoc(), required: ["port"] };
+    await expect(engine.compile("https://example.com/b", impostor)).rejects.toThrow(
+      /https:\/\/example\.com\/canonical.* already exists/,
+    );
   });
 
   it("honors validateFormats: false", async () => {

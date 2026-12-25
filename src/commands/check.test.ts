@@ -119,6 +119,22 @@ describe("runCheck", () => {
     expect(await runCheck(["tool.json"], options({ catalog: true, offline: false }))).toBe(1);
   });
 
+  it("checks files that name one schema by different addresses", async () => {
+    await write("sill.config.json", '{"catalog":false}');
+    await write("one.json", '{"$schema":"https://schemas.test/tool","name":"x"}');
+    await write("two.json", '{"$schema":"https://schemas.test/tool.json"}');
+    const tool = { $id: "https://schemas.test/canonical", type: "object", required: ["name"] };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof fetch>(() => Promise.resolve(Response.json(tool))),
+    );
+    expect(await runCheck(["one.json", "two.json"], options({ offline: false }))).toBe(1);
+    const report = JSON.parse(output.join("")) as {
+      diagnostics: { file: string; keyword: string }[];
+    };
+    expect(report.diagnostics).toMatchObject([{ file: "two.json", keyword: "required" }]);
+  });
+
   it("warns when a catalog cannot be loaded and keeps going", async () => {
     await write("sill.config.json", '{"registries":["https://registry.test/catalog.json"]}');
     await write("tool.json", "{}");
