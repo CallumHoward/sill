@@ -1,6 +1,6 @@
 {
   "name": "@wcmj/sill",
-  "version": "0.1.1",
+  "version": "0.2.1",
   "description": "Schema validation for config files: respects $schema and falls back to the SchemaStore catalog. JSON, JSONC, JSON5, YAML, TOML.",
   "keywords": [
     "config",
@@ -76,11 +76,11 @@
     "@wcmj/config-base": "^0.4.0",
     "fallow": "^3.30.0",
     "lefthook": "^2.1.14",
-    "oxfmt": "^0.58.0",
+    "oxfmt": "^0.83.0",
     "oxlint": "^1.85.0",
     "oxlint-tsgolint": "^7.0.2003",
     "stylelint": "^17.15.0",
-    "tsdown": "^0.22.14",
+    "tsdown": "^0.23.10",
     "typescript": "npm:@typescript/typescript6@^6.0.2",
     "vitest": "^5.0.1"
   },

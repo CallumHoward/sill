@@ -4,7 +4,7 @@ import path from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { CliOptions } from "../cli.ts";
+import type { CliOptions } from "../run.ts";
 import { runCache } from "./cache.ts";
 
 describe("runCache", () => {
