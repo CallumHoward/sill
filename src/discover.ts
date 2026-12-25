@@ -2,7 +2,7 @@ import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 
 import ignoreFactory from "ignore";
-import { glob } from "tinyglobby";
+import { glob, isDynamicPattern } from "tinyglobby";
 
 const EXTENSIONS = "{json,jsonc,json5,yaml,yml,toml}";
 
@@ -23,7 +23,7 @@ const LOCKFILE_IGNORE = [
 /**
  * Resolve positional arguments to candidate files (repo-relative POSIX paths). No arguments → every
  * config-format file under cwd, honoring the root .gitignore. Explicit file arguments bypass ignore
- * rules.
+ * rules, and must exist: a check of a deleted file must not pass by checking nothing.
  */
 export async function discoverFiles(
   args: string[],
@@ -32,13 +32,19 @@ export async function discoverFiles(
   const ignore = [...DEFAULT_IGNORE, ...LOCKFILE_IGNORE, ...opts.exclude];
   const patterns: string[] = [];
   const literal: string[] = [];
+  const missing: string[] = [];
 
   for (const arg of args) {
-    const kind = await pathKind(path.join(opts.cwd, arg));
-    if (kind === "dir") patterns.push(`${arg.replace(/\/+$/, "")}/**/*.${EXTENSIONS}`);
-    else if (kind === "file") literal.push(arg.replaceAll("\\", "/"));
-    else patterns.push(arg);
+    const absolute = path.resolve(opts.cwd, arg);
+    const kind = await pathKind(absolute);
+    // Mapping globs match cwd-relative paths, so ./a.json must become a.json.
+    const relative = path.relative(opts.cwd, absolute).replaceAll("\\", "/");
+    if (kind === "dir") patterns.push(`${relative || "."}/**/*.${EXTENSIONS}`);
+    else if (kind === "file") literal.push(relative);
+    else if (isDynamicPattern(arg)) patterns.push(arg);
+    else missing.push(arg);
   }
+  if (missing.length > 0) throw new Error(`no such file or directory: ${missing.join(", ")}`);
   if (args.length === 0) patterns.push(`**/*.${EXTENSIONS}`);
 
   let matched: string[] = [];
