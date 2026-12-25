@@ -44,6 +44,12 @@ describe("createRegistry", () => {
     expect(await registry.load(uri)).toEqual({ type: "object" });
   });
 
+  it("resolves a reference with no file part to the referencing file", () => {
+    const file = path.join(dir, "b.json");
+    const uri = createRegistry({ cache }).resolveRef("#/$defs/a", file);
+    expect(uri).toBe(`${pathToFileURL(file).href}#/$defs/a`);
+  });
+
   it("converts absolute paths to file URLs", () => {
     const registry = createRegistry({ cache });
     const absolute = path.join(dir, "s.json");

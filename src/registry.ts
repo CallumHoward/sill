@@ -24,7 +24,7 @@ function resolveRef(ref: string, fromFile: string): string {
   if (/^https?:\/\//.test(ref)) return ref;
   if (ref.startsWith("file://")) return ref;
   const [file = ref, pointer] = ref.split("#", 2);
-  const url = pathToFileURL(path.resolve(path.dirname(fromFile), file));
+  const url = pathToFileURL(file ? path.resolve(path.dirname(fromFile), file) : fromFile);
   if (pointer) url.hash = pointer;
   return url.href;
 }

@@ -25,6 +25,12 @@ function idKeyOf(dialect: Dialect): "id" | "$id" {
   return dialect === "draft-04" ? "id" : "$id";
 }
 
+/** Loaders parse whatever JSON an address returns, which need not be a schema. */
+function assertSchema(uri: string, value: unknown): void {
+  const isObject = typeof value === "object" && value !== null && !Array.isArray(value);
+  if (!isObject && typeof value !== "boolean") throw new Error(`${uri} is not a JSON Schema`);
+}
+
 /** The $id each dialect's metaschema is published under. */
 const META_SCHEMA_IDS: Record<Dialect, string> = {
   "2020-12": "https://json-schema.org/draft/2020-12/schema",
@@ -99,6 +105,7 @@ export function createEngine(options: EngineOptions): Engine {
    */
   async function loadRef(dialect: Dialect, uri: string): Promise<AnySchemaObject> {
     const schema = await options.loadSchema(uri);
+    assertSchema(uri, schema);
     // Ajv takes a boolean schema here too; only its types say otherwise.
     if (typeof schema === "boolean") return schema as unknown as AnySchemaObject;
     if (!isMetaSchema(uri)) return identify(dialect, uri, schema);
@@ -150,14 +157,14 @@ export function createEngine(options: EngineOptions): Engine {
     return ajv;
   }
 
-  /** Compile a document for one Ajv instance, reusing what that instance already holds. */
+  /** Compile a document, or the part of it that a pointer names. */
   async function compileDocument(
     dialect: Dialect,
-    ajv: AjvCore,
-    uri: string,
+    address: string,
+    pointer: string | undefined,
     schema: AnySchemaObject,
   ): Promise<ValidateFunction> {
-    const [address = uri, pointer] = uri.split("#", 2);
+    const ajv = instanceFor(dialect);
     const document = identify(dialect, address, schema);
     // Already registered: a metaschema, or a schema embedded in another document.
     const existing = ajv.getSchema(address);
@@ -165,16 +172,20 @@ export function createEngine(options: EngineOptions): Engine {
       existing && (isMetaSchema(address) || isDeepStrictEqual(existing.schema, document));
     const whole = reusable ? existing : await ajv.compileAsync(document);
     if (!pointer) return whole;
-    // The address names a part of the document. A $ref loads whatever that part refers to.
+    // Ajv compiles the whole document to follow a $ref into it, so doing that first costs nothing.
     const id = String(document[idKeyOf(dialect)]).replace(/#.*$/, "");
     return ajv.compileAsync({ $ref: `${id}#${pointer}` });
   }
 
-  function compileNow(uri: string, schema: AnySchema): Promise<ValidateFunction> {
-    if (typeof schema === "boolean") return Promise.resolve(instanceFor(LATEST).compile(schema));
+  async function compileNow(uri: string, schema: AnySchema): Promise<ValidateFunction> {
+    assertSchema(uri, schema);
+    const [address = uri, pointer] = uri.split("#", 2);
+    if (typeof schema === "boolean") {
+      if (pointer) throw new Error(`${uri} does not exist: the whole schema is ${String(schema)}`);
+      return instanceFor(LATEST).compile(schema);
+    }
     const dialect = dialectOf(schema.$schema);
-    const ajv = instanceFor(dialect);
-    return inTurn(dialect, () => compileDocument(dialect, ajv, uri, schema));
+    return inTurn(dialect, () => compileDocument(dialect, address, pointer, schema));
   }
 
   return {
