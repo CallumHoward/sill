@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from "node:util";
+
 import Ajv, { type AnySchemaObject, type ValidateFunction } from "ajv";
 import AjvDraft04 from "ajv-draft-04";
 import addFormatsImport from "ajv-formats";
@@ -16,6 +18,19 @@ const addFormats = (
 ) as (ajv: AjvCore) => AjvCore;
 
 export type Dialect = "2020-12" | "2019-09" | "draft-07" | "draft-06" | "draft-04";
+
+/** The $id each dialect's metaschema is published under. */
+const META_SCHEMA_IDS: Record<Dialect, string> = {
+  "2020-12": "https://json-schema.org/draft/2020-12/schema",
+  "2019-09": "https://json-schema.org/draft/2019-09/schema",
+  "draft-07": "http://json-schema.org/draft-07/schema",
+  "draft-06": "http://json-schema.org/draft-06/schema",
+  "draft-04": "http://json-schema.org/draft-04/schema",
+};
+
+function swapScheme(uri: string): string {
+  return uri.startsWith("https:") ? uri.replace("https:", "http:") : uri.replace("http:", "https:");
+}
 
 /** Map a schema's $schema meta-URI to its dialect; default to the latest. */
 export function dialectOf(metaSchema?: unknown): Dialect {
@@ -41,6 +56,32 @@ export interface EngineOptions {
 export function createEngine(options: EngineOptions): Engine {
   const instances = new Map<Dialect, AjvCore>();
   const compiled = new Map<string, Promise<ValidateFunction>>();
+  const byId = new Map<string, AnySchemaObject>();
+  const queues = new Map<Dialect, Promise<unknown>>();
+
+  /**
+   * Run compiles for one dialect in turn. Ajv registers a schema before its remote $refs have
+   * loaded, so a second compile on the same instance can trip over the half-loaded one.
+   */
+  function inTurn<T>(dialect: Dialect, task: () => Promise<T>): Promise<T> {
+    const turn = (queues.get(dialect) ?? Promise.resolve()).then(task, task);
+    queues.set(dialect, turn);
+    return turn;
+  }
+
+  /**
+   * One object per document. The same schema is often served from several addresses, and Ajv
+   * accepts a repeated $id only for the identical object. A different document with that $id is
+   * returned as is, for Ajv to reject.
+   */
+  function dedupe(schema: AnySchemaObject): AnySchemaObject {
+    const id: unknown = schema.$id ?? schema.id;
+    if (typeof id !== "string") return schema;
+    const known = byId.get(id);
+    if (known && isDeepStrictEqual(known, schema)) return known;
+    if (!known) byId.set(id, schema);
+    return schema;
+  }
 
   /**
    * Load a remote $ref. A metaschema from another dialect names itself as its $schema, which Ajv
@@ -48,9 +89,9 @@ export function createEngine(options: EngineOptions): Engine {
    */
   async function loadRef(uri: string): Promise<AnySchemaObject> {
     const schema = await options.loadSchema(uri);
-    if (!isMetaSchema(uri)) return schema;
+    if (!isMetaSchema(uri)) return dedupe(schema);
     const { $schema: _self, ...plain } = schema;
-    return plain;
+    return dedupe(plain);
   }
 
   function instanceFor(dialect: Dialect): AjvCore {
@@ -89,11 +130,15 @@ export function createEngine(options: EngineOptions): Engine {
       }
     }
     addFormats(ajv);
+    // Schemas spell their dialect with either scheme, but Ajv knows only one and refuses a second
+    // copy of its own metaschema.
+    const metaSchema = ajv.getSchema(META_SCHEMA_IDS[dialect])?.schema;
+    if (metaSchema !== undefined) ajv.addSchema(metaSchema, swapScheme(META_SCHEMA_IDS[dialect]));
     instances.set(dialect, ajv);
     return ajv;
   }
 
-  async function compileNow(uri: string, schema: AnySchemaObject): Promise<ValidateFunction> {
+  function compileNow(uri: string, schema: AnySchemaObject): Promise<ValidateFunction> {
     const dialect = dialectOf(schema.$schema);
     const ajv = instanceFor(dialect);
     // Anchor relative $refs: a schema fetched from a URI but lacking an id
@@ -102,12 +147,11 @@ export function createEngine(options: EngineOptions): Engine {
       const idKey = dialect === "draft-04" ? "id" : "$id";
       schema = { ...schema, [idKey]: uri };
     }
-    // Ajv already holds its dialect's metaschema under the canonical id, and refuses a second copy
-    // when a file spells that URI differently (https vs http).
-    const id: unknown = schema.$id ?? schema.id;
-    const existing = ajv.getSchema(isMetaSchema(uri) && typeof id === "string" ? id : uri);
-    if (existing) return existing;
-    return ajv.compileAsync(schema);
+    return inTurn(dialect, async () => {
+      const existing = ajv.getSchema(uri);
+      if (existing) return existing;
+      return ajv.compileAsync(dedupe(schema));
+    });
   }
 
   return {
