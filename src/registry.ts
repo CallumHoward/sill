@@ -5,6 +5,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import type { AnySchemaObject } from "ajv";
 
 import type { SchemaCache } from "./cache.ts";
+import { loadMetaSchema } from "./metaschemas.ts";
 
 export interface VendorStore {
   dir: string;
@@ -34,6 +35,8 @@ export function createRegistry(opts: { cache: SchemaCache; vendor?: VendorStore 
       const text = await readFile(fileURLToPath(uri), "utf8");
       return JSON.parse(text) as AnySchemaObject;
     }
+    const metaSchema = loadMetaSchema(uri);
+    if (metaSchema) return metaSchema;
     const vendored = opts.vendor?.manifest[uri];
     if (opts.vendor !== undefined && vendored !== undefined) {
       const text = await readFile(path.join(opts.vendor.dir, vendored), "utf8");

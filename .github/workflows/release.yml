@@ -45,3 +45,6 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NPM_CONFIG_PROVENANCE: "true"
+          # Skip pre-commit hooks on the version commit: they run pnpm in parallel, which reinstalls
+          # after the version bump and replaces the hook while it is running.
+          LEFTHOOK: "0"

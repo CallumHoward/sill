@@ -5,6 +5,7 @@ import process from "node:process";
 import packageJson from "../../package.json" with { type: "json" };
 import type { CliOptions } from "../cli.ts";
 import { loadConfig } from "../config.ts";
+import { isMetaSchema } from "../metaschemas.ts";
 
 const MAX_DEPTH = 10;
 
@@ -88,7 +89,10 @@ async function fetchSchema(url: string): Promise<unknown> {
   return response.json();
 }
 
-/** Collect absolute forms of every external (non-fragment) $ref in a schema. */
+/**
+ * Collect absolute forms of every external (non-fragment) $ref in a schema, except metaschemas,
+ * which sill bundles.
+ */
 export function externalRefs(schema: unknown, baseUrl: string): string[] {
   const refs = new Set<string>();
   // fallow-ignore-next-line complexity
@@ -103,7 +107,8 @@ export function externalRefs(schema: unknown, baseUrl: string): string[] {
         try {
           const abs = new URL(value, baseUrl);
           abs.hash = "";
-          if (abs.protocol === "http:" || abs.protocol === "https:") refs.add(abs.href);
+          const remote = abs.protocol === "http:" || abs.protocol === "https:";
+          if (remote && !isMetaSchema(abs.href)) refs.add(abs.href);
         } catch {
           // Unresolvable ref — leave it for validation-time errors.
         }
