@@ -87,6 +87,14 @@ describe("runCheck", () => {
     expect(await runCheck(["inline.json"], options())).toBe(0);
   });
 
+  it("validates a JSON Schema file offline with a cold cache", async () => {
+    const $schema = "https://json-schema.org/draft/2020-12/schema";
+    await write("own.schema.json", JSON.stringify({ $schema, type: "object" }));
+    expect(await runCheck(["own.schema.json"], options())).toBe(0);
+    await write("own.schema.json", JSON.stringify({ $schema, type: 5 }));
+    expect(await runCheck(["own.schema.json"], options())).toBe(1);
+  });
+
   it("honors a custom cache ttl", async () => {
     await write("good.json", '{"name":"x"}');
     expect(await runCheck([], options({ ttl: "1h" }))).toBe(0);
