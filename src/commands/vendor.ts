@@ -27,14 +27,13 @@ export async function runVendor(_args: string[], options: CliOptions): Promise<n
     manifest = {};
   }
 
-  const add = options.add;
-  if (add !== undefined) {
-    if (!/^https?:\/\//.test(add)) {
-      console.error("sill vendor --add: expected a schema URL");
-      return 2;
-    }
-    if (!(add in manifest)) manifest[add] = filenameFor(add, manifest);
+  const added = options.add ?? [];
+  const invalid = added.filter((url) => !isRemoteUrl(url));
+  if (invalid.length > 0) {
+    console.error(`sill vendor --add: expected a schema URL, got ${invalid.join(", ")}`);
+    return 2;
   }
+  for (const url of added) manifest[url] ??= filenameFor(url, manifest);
   if (Object.keys(manifest).length === 0) {
     console.error(
       `sill vendor: no manifest entries (${manifestPath}). Seed one with: sill vendor --add <url>`,
@@ -78,6 +77,10 @@ export async function runVendor(_args: string[], options: CliOptions): Promise<n
 
   console.log(`vendored ${fetched.size} schema(s) into ${dir}`);
   return 0;
+}
+
+function isRemoteUrl(value: string): boolean {
+  return URL.canParse(value) && /^https?:$/.test(new URL(value).protocol);
 }
 
 async function fetchSchema(url: string): Promise<unknown> {

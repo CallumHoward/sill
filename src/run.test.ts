@@ -77,6 +77,7 @@ describe("run", () => {
       "--concurrency=3",
       "--fail-on-unmatched",
       "--add=https://example.com/s.json",
+      "--add=https://example.com/t.json",
       "check",
     ]);
     expect(commands.runCheck).toHaveBeenCalledWith([], {
@@ -88,7 +89,7 @@ describe("run", () => {
       ttl: "30m",
       concurrency: 3,
       failOnUnmatched: true,
-      add: "https://example.com/s.json",
+      add: ["https://example.com/s.json", "https://example.com/t.json"],
     });
   });
 

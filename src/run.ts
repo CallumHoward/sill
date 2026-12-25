@@ -20,6 +20,7 @@ Options:
   --ttl <duration>    Schema cache freshness window (e.g. 12h, 30m)
   --concurrency <n>   Max parallel schema fetches (default: 12)
   --fail-on-unmatched Error on files with no schema association
+  --add <url>         Schema for sill vendor to add (repeatable)
   -h, --help          Show this help
   -v, --version       Show version
 `;
@@ -33,8 +34,8 @@ export interface CliOptions {
   ttl?: string;
   concurrency: number;
   failOnUnmatched: boolean;
-  /** URL to register in the vendor manifest (sill vendor --add). */
-  add?: string;
+  /** URLs to register in the vendor manifest (sill vendor --add, repeatable). */
+  add?: string[];
 }
 
 export async function run(argv: string[]): Promise<number> {
@@ -52,7 +53,7 @@ export async function run(argv: string[]): Promise<number> {
       ttl: { type: "string" },
       concurrency: { type: "string", default: "12" },
       "fail-on-unmatched": { type: "boolean", default: false },
-      add: { type: "string" },
+      add: { type: "string", multiple: true },
       help: { type: "boolean", short: "h", default: false },
       version: { type: "boolean", short: "v", default: false },
     },

@@ -67,7 +67,7 @@ describe("filenameFor", () => {
   });
 });
 
-const options = (add?: string): CliOptions => ({
+const options = (...add: string[]): CliOptions => ({
   offline: false,
   catalog: false,
   concurrency: 1,
@@ -109,9 +109,21 @@ describe("runVendor", () => {
     expect(await readJson("child.json")).toEqual({ type: "string" });
   });
 
-  it("rejects an added value that is not a URL", async () => {
-    expect(await runVendor([], options("./local.json"))).toBe(2);
+  it("vendors every added schema", async () => {
+    respond({ [ROOT]: { type: "object" }, [CHILD]: { type: "string" } });
+    expect(await runVendor([], options(ROOT, CHILD))).toBe(0);
+    expect(await readJson("manifest.json")).toEqual({ [CHILD]: "child.json", [ROOT]: "root.json" });
   });
+
+  it.each(["./local.json", "https://", "ftp://example.com/s.json"])(
+    "writes nothing when one added value is not a schema URL: %s",
+    async (invalid) => {
+      respond({ [ROOT]: { type: "object" } });
+      expect(await runVendor([], options(ROOT, invalid))).toBe(2);
+      expect(console.error).toHaveBeenCalledWith(expect.stringContaining(invalid));
+      await expect(readJson("manifest.json")).rejects.toThrow("ENOENT");
+    },
+  );
 
   it("fails when there is nothing to vendor", async () => {
     expect(await runVendor([], options())).toBe(2);
