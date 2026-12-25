@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import process from "node:process";
@@ -6,6 +6,7 @@ import process from "node:process";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { CliOptions } from "../run.ts";
+import { runCheck } from "./check.ts";
 import { externalRefs, filenameFor, runVendor } from "./vendor.ts";
 
 describe("externalRefs", () => {
@@ -43,6 +44,48 @@ describe("externalRefs", () => {
     expect(externalRefs(schema, "https://example.com/root.json")).toEqual([
       "https://example.com/s.json",
     ]);
+  });
+
+  it.each([
+    ["absolute", "https://canonical.test/dir/root.json", "https://canonical.test/dir/a.json"],
+    ["relative", "../other/root.json", "https://example.com/other/a.json"],
+    ["an anchor", "#root", "https://example.com/dir/a.json"],
+    ["unusable", "https://", "https://example.com/dir/a.json"],
+  ])("resolves refs against the schema's $id when it is %s", (_label, $id, expected) => {
+    const schema = { $id, properties: { a: { $ref: "a.json" } } };
+    expect(externalRefs(schema, "https://example.com/dir/root.json")).toEqual([expected]);
+  });
+
+  it("applies a nested $id to everything below it and nothing beside it", () => {
+    const schema = {
+      $id: "https://example.com/root.json",
+      $defs: {
+        inner: { $id: "nested/inner.json", items: [{ $ref: "leaf.json" }] },
+        outer: { $ref: "leaf.json" },
+      },
+    };
+    expect(externalRefs(schema, "https://example.com/root.json").toSorted()).toEqual([
+      "https://example.com/leaf.json",
+      "https://example.com/nested/leaf.json",
+    ]);
+  });
+
+  it("skips refs to schemas the document itself contains", () => {
+    const schema = {
+      $id: "https://canonical.test/root.json",
+      $defs: { inner: { $id: "inner.json", type: "string" } },
+      a: { $ref: "https://canonical.test/root.json#/$defs/inner" },
+      b: { $ref: "inner.json" },
+    };
+    expect(externalRefs(schema, "https://example.com/root.json")).toEqual([]);
+  });
+
+  it("uses id instead of $id in draft-04 only", () => {
+    const schema = { id: "https://canonical.test/root.json", items: { $ref: "a.json" } };
+    const draft04 = { $schema: "http://json-schema.org/draft-04/schema#", ...schema };
+    const base = "https://example.com/root.json";
+    expect(externalRefs(draft04, base)).toEqual(["https://canonical.test/a.json"]);
+    expect(externalRefs(schema, base)).toEqual(["https://example.com/a.json"]);
   });
 
   it("ignores non-http refs and unresolvable values", () => {
@@ -132,5 +175,32 @@ describe("runVendor", () => {
   it("throws when a schema cannot be fetched", async () => {
     respond({});
     await expect(runVendor([], options(ROOT))).rejects.toThrow("404");
+  });
+
+  it("vendors everything an offline check needs when $id is on another host", async () => {
+    respond({
+      "https://mirror.test/root.json": {
+        $id: "https://canonical.test/root.json",
+        properties: { child: { $ref: "child.json" } },
+      },
+      "https://canonical.test/child.json": {
+        $id: "https://canonical.test/child.json",
+        $ref: "leaf.json#/$defs/text",
+      },
+      "https://canonical.test/leaf.json": { $defs: { text: { type: "string" } } },
+    });
+    const schema = "https://mirror.test/root.json";
+    await writeFile(
+      path.join(dir, "sill.config.json"),
+      JSON.stringify({ catalog: false, vendor: {}, schemas: [{ files: "data.json", schema }] }),
+    );
+    expect(await runVendor([], options(schema))).toBe(0);
+
+    vi.stubGlobal("fetch", () => Promise.reject(new Error("network")));
+    const offline = { ...options(), offline: true, cacheDir: path.join(dir, "empty-cache") };
+    await writeFile(path.join(dir, "data.json"), '{"child":"ok"}');
+    expect(await runCheck(["data.json"], offline)).toBe(0);
+    await writeFile(path.join(dir, "data.json"), '{"child":5}');
+    expect(await runCheck(["data.json"], offline)).toBe(1);
   });
 });
