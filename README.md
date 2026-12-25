@@ -94,7 +94,7 @@ last known copy rather than failing the build.
 For fully deterministic, offline CI, vendor the schemas instead:
 
 ```sh
-sill vendor --add https://json.schemastore.org/github-workflow.json
+sill vendor --add https://json.schemastore.org/github-workflow.json   # repeat --add for more
 git add schemas/            # manifest.json + vendored copies (incl. transitive $refs)
 sill check --offline        # never touches the network
 ```

@@ -4,6 +4,7 @@ import process from "node:process";
 
 import packageJson from "../../package.json" with { type: "json" };
 import { loadConfig } from "../config.ts";
+import { dialectOf } from "../engine.ts";
 import { isMetaSchema } from "../metaschemas.ts";
 import type { CliOptions } from "../run.ts";
 
@@ -27,14 +28,13 @@ export async function runVendor(_args: string[], options: CliOptions): Promise<n
     manifest = {};
   }
 
-  const add = options.add;
-  if (add !== undefined) {
-    if (!/^https?:\/\//.test(add)) {
-      console.error("sill vendor --add: expected a schema URL");
-      return 2;
-    }
-    if (!(add in manifest)) manifest[add] = filenameFor(add, manifest);
+  const added = options.add ?? [];
+  const invalid = added.filter((url) => !isRemoteUrl(url));
+  if (invalid.length > 0) {
+    console.error(`sill vendor --add: expected a schema URL, got ${invalid.join(", ")}`);
+    return 2;
   }
+  for (const url of added) manifest[url] ??= filenameFor(url, manifest);
   if (Object.keys(manifest).length === 0) {
     console.error(
       `sill vendor: no manifest entries (${manifestPath}). Seed one with: sill vendor --add <url>`,
@@ -80,6 +80,10 @@ export async function runVendor(_args: string[], options: CliOptions): Promise<n
   return 0;
 }
 
+function isRemoteUrl(value: string): boolean {
+  return URL.canParse(value) && /^https?:$/.test(new URL(value).protocol);
+}
+
 async function fetchSchema(url: string): Promise<unknown> {
   const response = await fetch(url, {
     headers: { "user-agent": `sill/${packageJson.version}` },
@@ -91,35 +95,46 @@ async function fetchSchema(url: string): Promise<unknown> {
 
 /**
  * Collect absolute forms of every external (non-fragment) $ref in a schema, except metaschemas,
- * which sill bundles.
+ * which sill bundles. These are the addresses validation will ask for, so refs resolve against the
+ * nearest enclosing $id, not the address the schema was downloaded from.
  */
 export function externalRefs(schema: unknown, baseUrl: string): string[] {
   const refs = new Set<string>();
+  // The document itself, and any schemas embedded in it under their own $id.
+  const contained = new Set([baseUrl]);
+  const idKey = isDraft04(schema) ? "id" : "$id";
+
   // fallow-ignore-next-line complexity
-  const walk = (node: unknown): void => {
+  const walk = (node: unknown, parentBase: string): void => {
     if (Array.isArray(node)) {
-      for (const item of node) walk(item);
+      for (const item of node) walk(item, parentBase);
       return;
     }
     if (node === null || typeof node !== "object") return;
-    for (const [key, value] of Object.entries(node)) {
-      if (key === "$ref" && typeof value === "string" && !value.startsWith("#")) {
-        try {
-          const abs = new URL(value, baseUrl);
-          abs.hash = "";
-          const remote = abs.protocol === "http:" || abs.protocol === "https:";
-          if (remote && !isMetaSchema(abs.href)) refs.add(abs.href);
-        } catch {
-          // Unresolvable ref — leave it for validation-time errors.
-        }
-      } else {
-        walk(value);
-      }
+    const { [idKey]: id, $ref } = node as Record<string, unknown>;
+    const base = (typeof id === "string" && resolveUrl(id, parentBase)) || parentBase;
+    contained.add(base);
+    if (typeof $ref === "string" && !$ref.startsWith("#")) {
+      // An unresolvable ref is left for validation-time errors.
+      const target = resolveUrl($ref, base);
+      if (target !== null && /^https?:/.test(target) && !isMetaSchema(target)) refs.add(target);
     }
+    for (const value of Object.values(node)) walk(value, base);
   };
-  walk(schema);
-  refs.delete(baseUrl);
-  return [...refs];
+  walk(schema, baseUrl);
+  return [...refs].filter((ref) => !contained.has(ref));
+}
+
+function isDraft04(schema: unknown): boolean {
+  return dialectOf((schema as { $schema?: unknown } | null)?.$schema) === "draft-04";
+}
+
+/** Absolute form of a reference without its fragment, or null when it cannot be resolved. */
+function resolveUrl(reference: string, base: string): string | null {
+  if (!URL.canParse(reference, base)) return null;
+  const url = new URL(reference, base);
+  url.hash = "";
+  return url.href;
 }
 
 /** Derive a unique, filesystem-safe filename for a schema URL. */
