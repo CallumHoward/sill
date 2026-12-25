@@ -151,6 +151,59 @@ describe("createEngine", () => {
     expect(validate(1)).toBe(false);
   });
 
+  it.each([
+    ["in parallel", true],
+    ["one after the other", false],
+  ])("rejects a conflicting document fetched from the $id itself, %s", async (_label, parallel) => {
+    const engine = createEngine({ loadSchema: loadPort, validateFormats: true });
+    const $id = "https://example.com/canonical";
+    const first = engine.compile("https://example.com/a", { $id, type: "string" });
+    if (!parallel) await first;
+    const second = engine.compile($id, { $id, type: "number" });
+    await expect(second).rejects.toThrow(/already exists/);
+    expect((await first)("text")).toBe(true);
+  });
+
+  it("tracks documents separately for each dialect", async () => {
+    const engine = createEngine({ loadSchema: loadPort, validateFormats: true });
+    const $id = "https://example.com/canonical";
+    const draft07 = { $schema: "http://json-schema.org/draft-07/schema#", $id, type: "string" };
+    const latest = () => ({ $id, type: "number" });
+    await engine.compile("https://example.com/a", draft07);
+    await engine.compile("https://example.com/b", latest());
+    const validate = await engine.compile("https://example.com/c", latest());
+    expect(validate(1)).toBe(true);
+    expect(validate("text")).toBe(false);
+  });
+
+  it("resolves $refs of identical documents with an empty $id against their own address", async () => {
+    const engine = createEngine({
+      loadSchema: (uri) =>
+        Promise.resolve(
+          uri.endsWith("leaf.json")
+            ? { type: uri.includes("/a/") ? "string" : "number" }
+            : { $id: "", $ref: "./leaf.json" },
+        ),
+      validateFormats: true,
+    });
+    const validate = await engine.compile("https://example.com/root", {
+      properties: {
+        a: { $ref: "https://example.com/a/schema.json" },
+        b: { $ref: "https://example.com/b/schema.json" },
+      },
+    });
+    expect(validate({ a: "text", b: 1 })).toBe(true);
+    expect(validate({ b: "text" })).toBe(false);
+  });
+
+  it("accepts a schema already embedded in another document", async () => {
+    const engine = createEngine({ loadSchema: loadPort, validateFormats: true });
+    const inner = { $id: "https://example.com/inner", type: "string" };
+    await engine.compile("https://example.com/outer", { $defs: { inner: { ...inner } } });
+    const validate = await engine.compile(inner.$id, inner);
+    expect(validate(1)).toBe(false);
+  });
+
   it("keeps compiling after a schema fails", async () => {
     const engine = createEngine({ loadSchema: loadPort, validateFormats: true });
     const broken = engine.compile("https://example.com/broken", { type: 5 });

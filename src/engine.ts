@@ -56,7 +56,7 @@ export interface EngineOptions {
 export function createEngine(options: EngineOptions): Engine {
   const instances = new Map<Dialect, AjvCore>();
   const compiled = new Map<string, Promise<ValidateFunction>>();
-  const byId = new Map<string, AnySchemaObject>();
+  const documents = new Map<Dialect, Map<string, AnySchemaObject>>();
   const queues = new Map<Dialect, Promise<unknown>>();
 
   /**
@@ -70,28 +70,32 @@ export function createEngine(options: EngineOptions): Engine {
   }
 
   /**
-   * One object per document. The same schema is often served from several addresses, and Ajv
-   * accepts a repeated $id only for the identical object. A different document with that $id is
-   * returned as is, for Ajv to reject.
+   * The object to give a dialect's Ajv instance for a document fetched from a URI. A document
+   * without an id is anchored at that URI, so its relative $refs resolve against it. The same
+   * document is often served from several addresses, and Ajv accepts a repeated id only for the
+   * identical object. A different document with that id is returned as is, for Ajv to reject.
    */
-  function dedupe(schema: AnySchemaObject): AnySchemaObject {
-    const id: unknown = schema.$id ?? schema.id;
-    if (typeof id !== "string") return schema;
+  function identify(dialect: Dialect, uri: string, schema: AnySchemaObject): AnySchemaObject {
+    const idKey = dialect === "draft-04" ? "id" : "$id";
+    const id: string = schema[idKey] || uri;
+    const document = { ...schema, [idKey]: id };
+    const byId = documents.get(dialect) ?? new Map<string, AnySchemaObject>();
+    documents.set(dialect, byId);
     const known = byId.get(id);
-    if (known && isDeepStrictEqual(known, schema)) return known;
-    if (!known) byId.set(id, schema);
-    return schema;
+    if (known && isDeepStrictEqual(known, document)) return known;
+    if (!known) byId.set(id, document);
+    return document;
   }
 
   /**
    * Load a remote $ref. A metaschema from another dialect names itself as its $schema, which Ajv
    * would load again forever, so it is handed over as a plain schema.
    */
-  async function loadRef(uri: string): Promise<AnySchemaObject> {
+  async function loadRef(dialect: Dialect, uri: string): Promise<AnySchemaObject> {
     const schema = await options.loadSchema(uri);
-    if (!isMetaSchema(uri)) return dedupe(schema);
+    if (!isMetaSchema(uri)) return identify(dialect, uri, schema);
     const { $schema: _self, ...plain } = schema;
-    return dedupe(plain);
+    return identify(dialect, uri, plain);
   }
 
   function instanceFor(dialect: Dialect): AjvCore {
@@ -101,7 +105,7 @@ export function createEngine(options: EngineOptions): Engine {
       allErrors: true,
       strict: false,
       validateFormats: options.validateFormats,
-      loadSchema: loadRef,
+      loadSchema: (uri: string) => loadRef(dialect, uri),
       // Schema-authoring noise (unknown formats/keywords) is not our finding
       // to report; real failures still throw or surface as errors.
       logger: { log: () => {}, warn: () => {}, error: () => {} },
@@ -141,16 +145,14 @@ export function createEngine(options: EngineOptions): Engine {
   function compileNow(uri: string, schema: AnySchemaObject): Promise<ValidateFunction> {
     const dialect = dialectOf(schema.$schema);
     const ajv = instanceFor(dialect);
-    // Anchor relative $refs: a schema fetched from a URI but lacking an id
-    // resolves references against that URI.
-    if (!schema.$id && !schema.id) {
-      const idKey = dialect === "draft-04" ? "id" : "$id";
-      schema = { ...schema, [idKey]: uri };
-    }
     return inTurn(dialect, async () => {
+      const document = identify(dialect, uri, schema);
+      // Already registered: a metaschema, or a schema embedded in another document.
       const existing = ajv.getSchema(uri);
-      if (existing) return existing;
-      return ajv.compileAsync(dedupe(schema));
+      if (existing && (isMetaSchema(uri) || isDeepStrictEqual(existing.schema, document))) {
+        return existing;
+      }
+      return ajv.compileAsync(document);
     });
   }
 
