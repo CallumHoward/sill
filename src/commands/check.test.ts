@@ -154,6 +154,12 @@ describe("runCheck", () => {
     expect(await runCheck(["pnpm-workspace.yaml"], options())).toBe(0);
   });
 
+  it("applies a forced mapping to a file named with a leading ./", async () => {
+    await writePolicy({ force: true });
+    await write("pnpm-workspace.yaml", "packages:\n  - x\n");
+    expect(await runCheck(["./pnpm-workspace.yaml"], options())).toBe(1);
+  });
+
   it("lets a forced mapping beat a JSON $schema key", async () => {
     await writePolicy({ force: true, files: "data.json" });
     await write("permissive.json", "{}");

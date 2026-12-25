@@ -118,7 +118,7 @@ schema applies regardless of what the file says about itself:
 ```
 
 ```sh
-sill check --config sill-policy.jsonc pnpm-workspace.yaml
+sill check --config sill-policy.jsonc --fail-on-unmatched pnpm-workspace.yaml
 ```
 
 Forced mappings are checked first, as a group, so an earlier broad mapping
@@ -133,11 +133,10 @@ The check is only as strong as what the author of the file cannot change:
   the CI command out of reach, for example with CODEOWNERS.
 - Name policed files on the command line (`sill check pnpm-workspace.yaml`).
   Discovery by glob honours `.gitignore` and `exclude`, so an ignored file is
-  never checked, while a file named explicitly is checked even if ignored.
-- A named path that does not exist is treated as a glob that matches nothing,
-  and `sill check` then exits 0 (`0 file(s) valid`). If deleting the file must
-  fail the build, test for it first:
-  `test -f pnpm-workspace.yaml && sill check --config sill-policy.jsonc pnpm-workspace.yaml`.
+  never checked, while a file named explicitly is checked even if ignored. A
+  named file that does not exist is an error, so deleting it fails the check.
+- Add `--fail-on-unmatched`, so a file that no mapping matches (for example
+  after a rename in the config) fails instead of being skipped.
 - `--offline` with `sill vendor` keeps a remote schema from changing under you.
 
 ## CI recipe (GitHub Actions)

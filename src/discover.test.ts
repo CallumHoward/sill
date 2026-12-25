@@ -81,6 +81,30 @@ describe("discoverFiles", () => {
     expect(files).toEqual(["package-lock.json", "sub/a.yaml", "sub/deep/b.toml"]);
   });
 
+  it("names the same file however its path is spelled", async () => {
+    await seed({ "a.json": "{}", "sub/b.json": "{}" });
+    const args = ["./a.json", "sub/../a.json", path.join(dir, "a.json"), "a.json"];
+    expect(await discoverFiles(args, { cwd: dir, exclude: [] })).toEqual(["a.json"]);
+  });
+
+  it("expands an absolute directory argument", async () => {
+    await seed({ "sub/b.json": "{}", "a.json": "{}" });
+    const files = await discoverFiles([path.join(dir, "sub")], { cwd: dir, exclude: [] });
+    expect(files).toEqual(["sub/b.json"]);
+  });
+
+  it("rejects named files that do not exist, listing each one", async () => {
+    await seed({ "a.json": "{}" });
+    const args = ["a.json", "gone.yaml", "sub/gone.json"];
+    await expect(discoverFiles(args, { cwd: dir, exclude: [] })).rejects.toThrow(
+      "no such file or directory: gone.yaml, sub/gone.json",
+    );
+  });
+
+  it("allows a glob that matches nothing", async () => {
+    expect(await discoverFiles(["*.json"], { cwd: dir, exclude: [] })).toEqual([]);
+  });
+
   it("treats non-path arguments as glob patterns", async () => {
     await seed({ "a/x.json": "{}", "b/x.json": "{}", "a/y.yaml": "" });
     const files = await discoverFiles(["**/x.json"], { cwd: dir, exclude: [] });

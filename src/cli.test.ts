@@ -33,6 +33,12 @@ describe("cli flags", () => {
     expect(result.status).toBe(0);
   });
 
+  it("fails when a named file is missing", () => {
+    const result = run("check", "gone.yaml");
+    expect(result.stderr).toContain("no such file or directory: gone.yaml");
+    expect(result.status).toBe(2);
+  });
+
   it("rejects options it does not know", () => {
     const result = run("--nope", "check");
     expect(result.stderr).toContain("Unknown option");
