@@ -6,10 +6,10 @@ import packageJson from "../../package.json" with { type: "json" };
 import { createAssociator } from "../associate.ts";
 import { SchemaCache } from "../cache.ts";
 import { compileCatalog } from "../catalog.ts";
-import type { CliOptions } from "../cli.ts";
 import { type LoadedConfig, loadConfig, loadVendorStore, schemaMappings } from "../config.ts";
 import { adapterForPath } from "../parsers/index.ts";
 import { createRegistry } from "../registry.ts";
+import type { CliOptions } from "../run.ts";
 import { defaultCacheDir } from "../util/cache-dir.ts";
 import { parseDuration } from "../util/duration.ts";
 
