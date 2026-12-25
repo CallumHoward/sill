@@ -20,6 +20,14 @@ describe("externalRefs", () => {
     ]);
   });
 
+  it("skips metaschemas, which sill bundles", () => {
+    const schema = {
+      a: { $ref: "http://json-schema.org/draft-07/schema#" },
+      b: { $ref: "https://json-schema.org/draft/2020-12/meta/core" },
+    };
+    expect(externalRefs(schema, "https://example.com/root.json")).toEqual([]);
+  });
+
   it("dedupes, drops fragments, and excludes the base itself", () => {
     const schema = {
       a: { $ref: "https://example.com/s.json#/a" },
