@@ -68,9 +68,7 @@ describe("createAssociator", () => {
     const associator = createAssociator({ mappings: [], catalogs: [] });
     expect(associator.associate("mystery.json", doc())).toBeNull();
   });
-});
 
-describe("createAssociator with forced mappings", () => {
   const forced = {
     files: ["pnpm-workspace.yaml"],
     schema: "./policy.json",

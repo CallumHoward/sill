@@ -133,7 +133,11 @@ The check is only as strong as what the author of the file cannot change:
   the CI command out of reach, for example with CODEOWNERS.
 - Name policed files on the command line (`sill check pnpm-workspace.yaml`).
   Discovery by glob honours `.gitignore` and `exclude`, so an ignored file is
-  never checked; files named explicitly are always checked.
+  never checked, while a file named explicitly is checked even if ignored.
+- A named path that does not exist is treated as a glob that matches nothing,
+  and `sill check` then exits 0 (`0 file(s) valid`). If deleting the file must
+  fail the build, test for it first:
+  `test -f pnpm-workspace.yaml && sill check --config sill-policy.jsonc pnpm-workspace.yaml`.
 - `--offline` with `sill vendor` keeps a remote schema from changing under you.
 
 ## CI recipe (GitHub Actions)
