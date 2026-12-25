@@ -1,5 +1,20 @@
 # @wcmj/sill
 
+## 0.2.2
+
+### Patch Changes
+
+- 02078e1: Fix schemas being mixed up when they share an `$id`, introduced or left open in 0.2.1:
+
+  - Two different schemas claiming one `$id` could be treated as the same when checked in one run, so files were checked against the wrong one. This is now always reported.
+  - Identical schemas with an empty `$id` at different addresses resolved relative `$ref`s against the first address.
+  - The same schema at several addresses could still fail with `already exists` when a schema in another draft used the same `$id`.
+
+  A schema address that points inside a document, such as `./tool.json#/$defs/service`, now checks against that part. Previously the whole document was used.
+
+- 9fdfee2: `sill vendor` accepts several `--add` flags. Previously it kept only the last one and exited 0. If any value is not an `http(s)` URL, nothing is written.
+- 3e2467c: `sill vendor` saves linked schemas under the addresses `sill check` asks for. References are resolved against the schema's own `$id` (`id` in draft-04) instead of its download address, so vendoring `https://www.schemastore.org/package.json` now works offline. After updating, run `sill vendor` again; entries it no longer needs can be deleted from `manifest.json`.
+
 ## 0.2.1
 
 ### Patch Changes
