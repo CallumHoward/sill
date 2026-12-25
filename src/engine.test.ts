@@ -2,6 +2,7 @@ import type { AnySchemaObject } from "ajv";
 import { describe, expect, it, vi } from "vitest";
 
 import { createEngine, dialectOf } from "./engine.ts";
+import { loadMetaSchema } from "./metaschemas.ts";
 
 // A fresh object per address, as when each one is downloaded separately.
 const sharedDoc = (): AnySchemaObject => ({
@@ -11,6 +12,12 @@ const sharedDoc = (): AnySchemaObject => ({
 });
 const loadPort = (uri: string): Promise<AnySchemaObject> =>
   Promise.resolve(uri.endsWith("port.json") ? { type: "integer" } : sharedDoc());
+
+/** Delays the inner $ref, so the shared document is registered before it is complete. */
+const loadSlowly = async (uri: string) => {
+  if (uri.endsWith("port.json")) await new Promise((resolve) => setTimeout(resolve, 20));
+  return loadPort(uri);
+};
 
 describe("dialectOf", () => {
   it("detects each dialect from the meta-schema URI", () => {
@@ -107,6 +114,49 @@ describe("createEngine", () => {
       expect((await viaRef())({ nested: { port: "80" } })).toBe(false);
       expect((await direct())({ port: "80" })).toBe(false);
     }
+  });
+
+  it("compiles schemas in parallel that share a $ref under another address", async () => {
+    const engine = createEngine({ loadSchema: loadPort, validateFormats: true });
+    const wrapper = { properties: { nested: { $ref: "https://example.com/a" } } };
+    const validators = await Promise.all([
+      engine.compile("https://example.com/one", wrapper),
+      engine.compile("https://example.com/two", wrapper),
+    ]);
+    for (const validate of validators) expect(validate({ nested: { port: "80" } })).toBe(false);
+  });
+
+  it("compiles a schema while another is still loading it by $ref", async () => {
+    const engine = createEngine({ loadSchema: loadSlowly, validateFormats: true });
+    const wrapper = { properties: { nested: { $ref: "https://example.com/a" } } };
+    const viaRef = engine.compile("https://example.com/one", wrapper);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    const direct = await engine.compile("https://example.com/a", sharedDoc());
+    expect(direct({ port: "80" })).toBe(false);
+    expect((await viaRef)({ nested: { port: "80" } })).toBe(false);
+  });
+
+  it.each([
+    "http://json-schema.org/draft/2020-12/schema",
+    "http://json-schema.org/draft/2019-09/schema",
+    "https://json-schema.org/draft-07/schema#",
+    "https://json-schema.org/draft-06/schema#",
+    "https://json-schema.org/draft-04/schema#",
+  ])("accepts a schema that spells its dialect %s", async ($schema) => {
+    const engine = createEngine({
+      loadSchema: (uri) => loadMetaSchema(uri) ?? Promise.reject(new Error(uri)),
+      validateFormats: true,
+    });
+    const validate = await engine.compile("https://example.com/s", { $schema, type: "string" });
+    expect(validate(1)).toBe(false);
+  });
+
+  it("keeps compiling after a schema fails", async () => {
+    const engine = createEngine({ loadSchema: loadPort, validateFormats: true });
+    const broken = engine.compile("https://example.com/broken", { type: 5 });
+    const fine = engine.compile("https://example.com/fine", { type: "string" });
+    await expect(broken).rejects.toThrow(/schema is invalid/);
+    expect((await fine)("ok")).toBe(true);
   });
 
   it("rejects a different document that claims an $id already in use", async () => {
