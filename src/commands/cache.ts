@@ -1,6 +1,6 @@
 import packageJson from "../../package.json" with { type: "json" };
 import { SchemaCache } from "../cache.ts";
-import type { CliOptions } from "../cli.ts";
+import type { CliOptions } from "../run.ts";
 import { defaultCacheDir } from "../util/cache-dir.ts";
 
 export async function runCache(args: string[], options: CliOptions): Promise<number> {
