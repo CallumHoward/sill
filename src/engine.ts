@@ -6,6 +6,8 @@ import Ajv2020 from "ajv/dist/2020.js";
 import type AjvCore from "ajv/dist/core.js";
 import draft06Meta from "ajv/dist/refs/json-schema-draft-06.json" with { type: "json" };
 
+import { isMetaSchema } from "./metaschemas.ts";
+
 // ajv-formats is CJS; under ESM interop the callable may sit on .default.
 const addFormats = (
   typeof addFormatsImport === "function"
@@ -40,6 +42,17 @@ export function createEngine(options: EngineOptions): Engine {
   const instances = new Map<Dialect, AjvCore>();
   const compiled = new Map<string, Promise<ValidateFunction>>();
 
+  /**
+   * Load a remote $ref. A metaschema from another dialect names itself as its $schema, which Ajv
+   * would load again forever, so it is handed over as a plain schema.
+   */
+  async function loadRef(uri: string): Promise<AnySchemaObject> {
+    const schema = await options.loadSchema(uri);
+    if (!isMetaSchema(uri)) return schema;
+    const { $schema: _self, ...plain } = schema;
+    return plain;
+  }
+
   function instanceFor(dialect: Dialect): AjvCore {
     let ajv = instances.get(dialect);
     if (ajv) return ajv;
@@ -47,7 +60,7 @@ export function createEngine(options: EngineOptions): Engine {
       allErrors: true,
       strict: false,
       validateFormats: options.validateFormats,
-      loadSchema: options.loadSchema,
+      loadSchema: loadRef,
       // Schema-authoring noise (unknown formats/keywords) is not our finding
       // to report; real failures still throw or surface as errors.
       logger: { log: () => {}, warn: () => {}, error: () => {} },
@@ -89,7 +102,10 @@ export function createEngine(options: EngineOptions): Engine {
       const idKey = dialect === "draft-04" ? "id" : "$id";
       schema = { ...schema, [idKey]: uri };
     }
-    const existing = ajv.getSchema(uri);
+    // Ajv already holds its dialect's metaschema under the canonical id, and refuses a second copy
+    // when a file spells that URI differently (https vs http).
+    const id: unknown = schema.$id ?? schema.id;
+    const existing = ajv.getSchema(isMetaSchema(uri) && typeof id === "string" ? id : uri);
     if (existing) return existing;
     return ajv.compileAsync(schema);
   }
