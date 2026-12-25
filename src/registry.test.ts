@@ -36,6 +36,14 @@ describe("createRegistry", () => {
     );
   });
 
+  it("keeps the part of the schema a local reference points at", async () => {
+    const registry = createRegistry({ cache });
+    const uri = registry.resolveRef("./s.json#/$defs/a", path.join(dir, "b.json"));
+    expect(uri).toBe(`${pathToFileURL(path.join(dir, "s.json")).href}#/$defs/a`);
+    await writeFile(path.join(dir, "s.json"), '{"type":"object"}');
+    expect(await registry.load(uri)).toEqual({ type: "object" });
+  });
+
   it("converts absolute paths to file URLs", () => {
     const registry = createRegistry({ cache });
     const absolute = path.join(dir, "s.json");

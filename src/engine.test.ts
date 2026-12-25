@@ -19,6 +19,12 @@ const loadSlowly = async (uri: string) => {
   return loadPort(uri);
 };
 
+const withPortDef = () => ({
+  $id: "https://example.com/canonical",
+  type: "object",
+  $defs: { port: { $ref: "port.json" } },
+});
+
 describe("dialectOf", () => {
   it("detects each dialect from the meta-schema URI", () => {
     expect(dialectOf("https://json-schema.org/draft/2020-12/schema")).toBe("2020-12");
@@ -194,6 +200,37 @@ describe("createEngine", () => {
     });
     expect(validate({ a: "text", b: 1 })).toBe(true);
     expect(validate({ b: "text" })).toBe(false);
+  });
+
+  it("keeps boolean schemas, loaded directly or by $ref", async () => {
+    const engine = createEngine({
+      loadSchema: () => Promise.resolve(false),
+      validateFormats: true,
+    });
+    const viaRef = await engine.compile("https://example.com/root", {
+      properties: { never: { $ref: "https://example.com/never" } },
+    });
+    expect(viaRef({})).toBe(true);
+    expect(viaRef({ never: 1 })).toBe(false);
+    const direct = await engine.compile("https://example.com/never", false);
+    expect(direct(1)).toBe(false);
+  });
+
+  it.each([
+    ["on its own", false],
+    ["after the whole document", true],
+  ])("uses the subschema an address points into, compiled %s", async (_label, rootFirst) => {
+    const engine = createEngine({ loadSchema: loadPort, validateFormats: true });
+    if (rootFirst) await engine.compile("https://example.com/a", withPortDef());
+    const validate = await engine.compile("https://example.com/a#/$defs/port", withPortDef());
+    expect(validate(80)).toBe(true);
+    expect(validate({})).toBe(false);
+  });
+
+  it("reports an address that points at nothing in the document", async () => {
+    const engine = createEngine({ loadSchema: loadPort, validateFormats: true });
+    const missing = engine.compile("https://example.com/a#/$defs/nope", sharedDoc());
+    await expect(missing).rejects.toThrow(/canonical#\/\$defs\/nope/);
   });
 
   it("accepts a schema already embedded in another document", async () => {

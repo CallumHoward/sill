@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 
-import Ajv, { type AnySchemaObject, type ValidateFunction } from "ajv";
+import Ajv, { type AnySchema, type AnySchemaObject, type ValidateFunction } from "ajv";
 import AjvDraft04 from "ajv-draft-04";
 import addFormatsImport from "ajv-formats";
 import Ajv2019 from "ajv/dist/2019.js";
@@ -18,6 +18,12 @@ const addFormats = (
 ) as (ajv: AjvCore) => AjvCore;
 
 export type Dialect = "2020-12" | "2019-09" | "draft-07" | "draft-06" | "draft-04";
+
+const LATEST: Dialect = "2020-12";
+
+function idKeyOf(dialect: Dialect): "id" | "$id" {
+  return dialect === "draft-04" ? "id" : "$id";
+}
 
 /** The $id each dialect's metaschema is published under. */
 const META_SCHEMA_IDS: Record<Dialect, string> = {
@@ -39,17 +45,17 @@ export function dialectOf(metaSchema?: unknown): Dialect {
   if (meta.includes("draft-04")) return "draft-04";
   if (meta.includes("draft-06")) return "draft-06";
   if (meta.includes("draft-07")) return "draft-07";
-  return "2020-12";
+  return LATEST;
 }
 
 export interface Engine {
   /** Compile a schema, caching per URI so N files share one validator. */
-  compile(uri: string, schema: AnySchemaObject): Promise<ValidateFunction>;
+  compile(uri: string, schema: AnySchema): Promise<ValidateFunction>;
 }
 
 export interface EngineOptions {
   /** Resolver for remote $refs encountered during compilation. */
-  loadSchema: (uri: string) => Promise<AnySchemaObject>;
+  loadSchema: (uri: string) => Promise<AnySchema>;
   validateFormats: boolean;
 }
 
@@ -76,7 +82,7 @@ export function createEngine(options: EngineOptions): Engine {
    * identical object. A different document with that id is returned as is, for Ajv to reject.
    */
   function identify(dialect: Dialect, uri: string, schema: AnySchemaObject): AnySchemaObject {
-    const idKey = dialect === "draft-04" ? "id" : "$id";
+    const idKey = idKeyOf(dialect);
     const id: string = schema[idKey] || uri;
     const document = { ...schema, [idKey]: id };
     const byId = documents.get(dialect) ?? new Map<string, AnySchemaObject>();
@@ -93,6 +99,8 @@ export function createEngine(options: EngineOptions): Engine {
    */
   async function loadRef(dialect: Dialect, uri: string): Promise<AnySchemaObject> {
     const schema = await options.loadSchema(uri);
+    // Ajv takes a boolean schema here too; only its types say otherwise.
+    if (typeof schema === "boolean") return schema as unknown as AnySchemaObject;
     if (!isMetaSchema(uri)) return identify(dialect, uri, schema);
     const { $schema: _self, ...plain } = schema;
     return identify(dialect, uri, plain);
@@ -142,18 +150,31 @@ export function createEngine(options: EngineOptions): Engine {
     return ajv;
   }
 
-  function compileNow(uri: string, schema: AnySchemaObject): Promise<ValidateFunction> {
+  /** Compile a document for one Ajv instance, reusing what that instance already holds. */
+  async function compileDocument(
+    dialect: Dialect,
+    ajv: AjvCore,
+    uri: string,
+    schema: AnySchemaObject,
+  ): Promise<ValidateFunction> {
+    const [address = uri, pointer] = uri.split("#", 2);
+    const document = identify(dialect, address, schema);
+    // Already registered: a metaschema, or a schema embedded in another document.
+    const existing = ajv.getSchema(address);
+    const reusable =
+      existing && (isMetaSchema(address) || isDeepStrictEqual(existing.schema, document));
+    const whole = reusable ? existing : await ajv.compileAsync(document);
+    if (!pointer) return whole;
+    // The address names a part of the document. A $ref loads whatever that part refers to.
+    const id = String(document[idKeyOf(dialect)]).replace(/#.*$/, "");
+    return ajv.compileAsync({ $ref: `${id}#${pointer}` });
+  }
+
+  function compileNow(uri: string, schema: AnySchema): Promise<ValidateFunction> {
+    if (typeof schema === "boolean") return Promise.resolve(instanceFor(LATEST).compile(schema));
     const dialect = dialectOf(schema.$schema);
     const ajv = instanceFor(dialect);
-    return inTurn(dialect, async () => {
-      const document = identify(dialect, uri, schema);
-      // Already registered: a metaschema, or a schema embedded in another document.
-      const existing = ajv.getSchema(uri);
-      if (existing && (isMetaSchema(uri) || isDeepStrictEqual(existing.schema, document))) {
-        return existing;
-      }
-      return ajv.compileAsync(document);
-    });
+    return inTurn(dialect, () => compileDocument(dialect, ajv, uri, schema));
   }
 
   return {

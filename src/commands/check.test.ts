@@ -80,6 +80,15 @@ describe("runCheck", () => {
     expect(await runCheck([], options({ failOnUnmatched: true }))).toBe(1);
   });
 
+  it("validates against the part of a local schema an address points at", async () => {
+    await write("tool.json", '{"required":["whole"],"$defs":{"svc":{"required":["port"]}}}');
+    await write("one.json", '{"$schema":"./tool.json#/$defs/svc","port":80}');
+    expect(await runCheck(["one.json"], options())).toBe(0);
+    await write("one.json", '{"$schema":"./tool.json#/$defs/svc"}');
+    expect(await runCheck(["one.json"], options())).toBe(1);
+    expect(output.join("\n")).toContain("must have required property 'port'");
+  });
+
   it("validates against an inline $schema reference", async () => {
     await write("inline.json", '{"$schema":"./schema.json"}');
     expect(await runCheck(["inline.json"], options())).toBe(1);
