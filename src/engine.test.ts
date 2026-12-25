@@ -19,6 +19,12 @@ const loadSlowly = async (uri: string) => {
   return loadPort(uri);
 };
 
+const withPortDef = () => ({
+  $id: "https://example.com/canonical",
+  type: "object",
+  $defs: { port: { $ref: "port.json" } },
+});
+
 describe("dialectOf", () => {
   it("detects each dialect from the meta-schema URI", () => {
     expect(dialectOf("https://json-schema.org/draft/2020-12/schema")).toBe("2020-12");
@@ -148,6 +154,124 @@ describe("createEngine", () => {
       validateFormats: true,
     });
     const validate = await engine.compile("https://example.com/s", { $schema, type: "string" });
+    expect(validate(1)).toBe(false);
+  });
+
+  it.each([
+    ["in parallel", true],
+    ["one after the other", false],
+  ])("rejects a conflicting document fetched from the $id itself, %s", async (_label, parallel) => {
+    const engine = createEngine({ loadSchema: loadPort, validateFormats: true });
+    const $id = "https://example.com/canonical";
+    const first = engine.compile("https://example.com/a", { $id, type: "string" });
+    if (!parallel) await first;
+    const second = engine.compile($id, { $id, type: "number" });
+    await expect(second).rejects.toThrow(/already exists/);
+    expect((await first)("text")).toBe(true);
+  });
+
+  it("tracks documents separately for each dialect", async () => {
+    const engine = createEngine({ loadSchema: loadPort, validateFormats: true });
+    const $id = "https://example.com/canonical";
+    const draft07 = { $schema: "http://json-schema.org/draft-07/schema#", $id, type: "string" };
+    const latest = () => ({ $id, type: "number" });
+    await engine.compile("https://example.com/a", draft07);
+    await engine.compile("https://example.com/b", latest());
+    const validate = await engine.compile("https://example.com/c", latest());
+    expect(validate(1)).toBe(true);
+    expect(validate("text")).toBe(false);
+  });
+
+  it("resolves $refs of identical documents with an empty $id against their own address", async () => {
+    const engine = createEngine({
+      loadSchema: (uri) =>
+        Promise.resolve(
+          uri.endsWith("leaf.json")
+            ? { type: uri.includes("/a/") ? "string" : "number" }
+            : { $id: "", $ref: "./leaf.json" },
+        ),
+      validateFormats: true,
+    });
+    const validate = await engine.compile("https://example.com/root", {
+      properties: {
+        a: { $ref: "https://example.com/a/schema.json" },
+        b: { $ref: "https://example.com/b/schema.json" },
+      },
+    });
+    expect(validate({ a: "text", b: 1 })).toBe(true);
+    expect(validate({ b: "text" })).toBe(false);
+  });
+
+  it("keeps boolean schemas, loaded directly or by $ref", async () => {
+    const engine = createEngine({
+      loadSchema: () => Promise.resolve(false),
+      validateFormats: true,
+    });
+    const viaRef = await engine.compile("https://example.com/root", {
+      properties: { never: { $ref: "https://example.com/never" } },
+    });
+    expect(viaRef({})).toBe(true);
+    expect(viaRef({ never: 1 })).toBe(false);
+    const direct = await engine.compile("https://example.com/never", false);
+    expect(direct(1)).toBe(false);
+  });
+
+  const loadWithPortDef = (uri: string): Promise<AnySchemaObject> =>
+    uri.endsWith("port.json") ? loadPort(uri) : Promise.resolve(withPortDef());
+
+  it.each([
+    ["on its own", false],
+    ["after the whole document", true],
+  ])("uses the subschema an address points into, compiled %s", async (_label, rootFirst) => {
+    const engine = createEngine({ loadSchema: loadWithPortDef, validateFormats: true });
+    if (rootFirst) await engine.compile("https://example.com/a", withPortDef());
+    const validate = await engine.compile("https://example.com/a#/$defs/port", withPortDef());
+    expect(validate(80)).toBe(true);
+    expect(validate({})).toBe(false);
+  });
+
+  it("rejects a conflicting document when an address points into it", async () => {
+    const $id = "https://example.com/canonical";
+    const other = { $id, $defs: { port: { type: "string" } } };
+    const engine = createEngine({
+      loadSchema: (uri) => (uri === $id ? Promise.resolve(other) : loadWithPortDef(uri)),
+      validateFormats: true,
+    });
+    await engine.compile("https://example.com/a", withPortDef());
+    await expect(engine.compile(`${$id}#/$defs/port`, other)).rejects.toThrow(/already exists/);
+  });
+
+  it.each([
+    ["an object", withPortDef()],
+    ["a boolean", true],
+  ])("reports an address that points at nothing in %s", async (_label, schema) => {
+    const engine = createEngine({
+      loadSchema: () => Promise.resolve(schema),
+      validateFormats: true,
+    });
+    const missing = engine.compile("https://example.com/a#/$defs/nope", schema);
+    await expect(missing).rejects.toThrow(/#\/\$defs\/nope/);
+  });
+
+  it.each([[null], ["text"], [[]]])(
+    "reports a $ref to JSON that is no schema: %j",
+    async (json) => {
+      const engine = createEngine({
+        loadSchema: () => Promise.resolve(json as unknown as AnySchemaObject),
+        validateFormats: true,
+      });
+      const compile = engine.compile("https://example.com/root", {
+        $ref: "https://example.com/not-a-schema",
+      });
+      await expect(compile).rejects.toThrow(/not-a-schema is not a JSON Schema/);
+    },
+  );
+
+  it("accepts a schema already embedded in another document", async () => {
+    const engine = createEngine({ loadSchema: loadPort, validateFormats: true });
+    const inner = { $id: "https://example.com/inner", type: "string" };
+    await engine.compile("https://example.com/outer", { $defs: { inner: { ...inner } } });
+    const validate = await engine.compile(inner.$id, inner);
     expect(validate(1)).toBe(false);
   });
 
