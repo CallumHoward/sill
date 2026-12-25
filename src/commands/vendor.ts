@@ -3,9 +3,9 @@ import path from "node:path";
 import process from "node:process";
 
 import packageJson from "../../package.json" with { type: "json" };
-import type { CliOptions } from "../cli.ts";
 import { loadConfig } from "../config.ts";
 import { isMetaSchema } from "../metaschemas.ts";
+import type { CliOptions } from "../run.ts";
 
 const MAX_DEPTH = 10;
 

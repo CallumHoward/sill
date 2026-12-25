@@ -1,6 +1,12 @@
-import { describe, expect, it } from "vitest";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import process from "node:process";
 
-import { externalRefs, filenameFor } from "./vendor.ts";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { CliOptions } from "../run.ts";
+import { externalRefs, filenameFor, runVendor } from "./vendor.ts";
 
 describe("externalRefs", () => {
   it("collects absolute refs and resolves relative ones against the base", () => {
@@ -58,5 +64,61 @@ describe("filenameFor", () => {
   it("suffixes on collision with existing manifest names", () => {
     const manifest = { "https://x.test/tsconfig.json": "tsconfig.json" };
     expect(filenameFor("https://y.test/tsconfig.json", manifest)).toBe("tsconfig-1.json");
+  });
+});
+
+const options = (add?: string): CliOptions => ({
+  offline: false,
+  catalog: false,
+  concurrency: 1,
+  failOnUnmatched: false,
+  add,
+});
+
+const respond = (schemas: Record<string, unknown>) =>
+  vi.stubGlobal("fetch", (url: string) =>
+    Promise.resolve(
+      url in schemas ? Response.json(schemas[url]) : new Response(null, { status: 404 }),
+    ),
+  );
+
+describe("runVendor", () => {
+  const ROOT = "https://example.com/root.json";
+  const CHILD = "https://example.com/child.json";
+  let dir: string;
+  const readJson = async (name: string): Promise<unknown> =>
+    JSON.parse(await readFile(path.join(dir, "schemas", name), "utf8"));
+
+  beforeEach(async () => {
+    dir = await mkdtemp(path.join(tmpdir(), "sill-vendor-"));
+    vi.spyOn(process, "cwd").mockReturnValue(dir);
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+
+  afterEach(async () => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it("vendors an added schema along with the schemas it references", async () => {
+    respond({ [ROOT]: { $ref: "./child.json" }, [CHILD]: { type: "string" } });
+    expect(await runVendor([], options(ROOT))).toBe(0);
+    expect(await readJson("manifest.json")).toEqual({ [CHILD]: "child.json", [ROOT]: "root.json" });
+    expect(await readJson("child.json")).toEqual({ type: "string" });
+  });
+
+  it("rejects an added value that is not a URL", async () => {
+    expect(await runVendor([], options("./local.json"))).toBe(2);
+  });
+
+  it("fails when there is nothing to vendor", async () => {
+    expect(await runVendor([], options())).toBe(2);
+  });
+
+  it("throws when a schema cannot be fetched", async () => {
+    respond({});
+    await expect(runVendor([], options(ROOT))).rejects.toThrow("404");
   });
 });

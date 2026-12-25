@@ -5,7 +5,7 @@ import process from "node:process";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { CliOptions } from "../cli.ts";
+import type { CliOptions } from "../run.ts";
 import { runCheck } from "./check.ts";
 
 describe("runCheck", () => {
